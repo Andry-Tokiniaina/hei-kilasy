@@ -36,8 +36,6 @@ CREATE TABLE IF NOT EXISTS submission
     repo_url     VARCHAR(300),
     submitted_at TIMESTAMP NOT NULL DEFAULT now(),
     raw_points   NUMERIC(5, 2),
-    penalty_percent NUMERIC(5, 2) NOT NULL DEFAULT 0,
-    final_grade     NUMERIC(4, 1),
     feedback     TEXT,
     graded_at    TIMESTAMP,
     UNIQUE (exercise_id, student_id)

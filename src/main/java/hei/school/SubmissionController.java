@@ -62,14 +62,44 @@ public class SubmissionController {
             return ResponseEntity.status(409).body(Map.of("error", "Cet étudiant a déjà soumis cet exercice"));
         }
 
-        LocalDateTime deadline = ((java.sql.Timestamp) exercises.get(0).get("deadline")).toLocalDateTime();
         LocalDateTime now = LocalDateTime.now();
-        boolean late = now.isAfter(deadline);
 
-        jdbcTemplate.update(
-                "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) VALUES (?, ?, ?, ?, ?)",
-                id, studentId, content, repoUrl, Timestamp.valueOf(now));
-        Long submissionId = jdbcTemplate.queryForObject("SELECT max(id) FROM submission", Long.class);
+        Map<String, Object> exercise = exercises.get(0);
+
+        Integer durationMinutes = (Integer) exercise.get("duration_minutes");
+        Timestamp deadlineTimestamp = (Timestamp) exercise.get("deadline");
+
+        if (durationMinutes != null) {
+
+            List<Map<String, Object>> attempts = jdbcTemplate.queryForList(
+                    "SELECT started_at FROM exercise_attempt WHERE exercise_id = ? AND student_id = ?",
+                    id, studentId
+            );
+
+            if (attempts.isEmpty()) {
+                return ResponseEntity.badRequest()
+                        .body(Map.of("error", "Vous devez démarrer l'exercice avant de le soumettre"));
+            }
+
+            LocalDateTime startedAt = ((Timestamp) attempts.get(0).get("started_at")).toLocalDateTime();
+
+            LocalDateTime expiresAt = startedAt.plusMinutes(durationMinutes);
+
+            if (now.isAfter(expiresAt)) {
+                return ResponseEntity.status(422)
+                        .body(Map.of("error", "Le temps imparti pour cet exercice est écoulé"));
+            }
+        }
+
+        boolean late = deadlineTimestamp != null
+            && now.isAfter(deadlineTimestamp.toLocalDateTime());
+
+        Long submissionId = jdbcTemplate.queryForObject(
+                "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) " +
+                        "VALUES (?, ?, ?, ?, ?) RETURNING id",
+                Long.class,
+                id, studentId, content, repoUrl, Timestamp.valueOf(now)
+        );
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", submissionId);
@@ -136,28 +166,23 @@ public class SubmissionController {
                     Map.of("error", "Les points doivent être entre 0 et " + max));
         }
 
-        // Grade out of 20
         double grade = Math.round(points / max * 20 * 10) / 10.0;
 
         LocalDateTime deadline = ((Timestamp) row.get("deadline")).toLocalDateTime();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
         boolean late = submittedAt.isAfter(deadline);
 
-        // Calculate penalty
         double malus = 0;
         if (late) {
             malus = calculatePenalty(deadline, submittedAt);
         }
 
-        // Apply penalty and prevent negative grades
         double finalGrade = Math.max(0, Math.round(grade * (1 - malus / 100) * 10) / 10.0);
 
-        // Save grading information
         jdbcTemplate.update(
                 "UPDATE submission SET raw_points = ?, penalty_percent = ?, final_grade = ?, feedback = ?, graded_at = now() WHERE id = ?",
                 points, malus, finalGrade, feedback, id);
 
-        // Notify the student by email
         String fullName = (String) row.get("full_name");
         String firstName = fullName.split(" ")[0];
         String title = (String) row.get("title");
