@@ -32,8 +32,10 @@ public class GradeReport {
         Map<String, Object> student = students.get(0);
 
         List<Map<String, Object>> rows = jdbcTemplate.queryForList(
-                "SELECT e.title, e.deadline, e.max_points, s.id AS submission_id, s.submitted_at, s.raw_points, s.feedback "
-                        + "FROM exercise e LEFT JOIN submission s ON s.exercise_id = e.id AND s.student_id = ? "
+                "SELECT e.title, e.deadline, s.id AS submission_id, "
+                        + "s.submitted_at, s.final_grade, s.feedback "
+                        + "FROM exercise e LEFT JOIN submission s "
+                        + "ON s.exercise_id = e.id AND s.student_id = ? "
                         + "ORDER BY e.deadline",
                 studentId);
 
@@ -42,12 +44,13 @@ public class GradeReport {
         int graded = 0;
         for (Map<String, Object> row : rows) {
             Map<String, Object> line = new LinkedHashMap<>();
-            LocalDate deadline = ((Date) row.get("deadline")).toLocalDate();
+            LocalDateTime deadline = ((Timestamp) row.get("deadline")).toLocalDateTime();
+
             line.put("exercise", row.get("title"));
             line.put("deadline", deadline);
 
             if (row.get("submission_id") == null) {
-                if (deadline.isBefore(LocalDate.now())) {
+                if (deadline.isBefore(LocalDateTime.now())) {
                     line.put("status", "NON RENDU");
                 } else {
                     line.put("status", "À RENDRE");
@@ -56,17 +59,18 @@ public class GradeReport {
             } else {
                 LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
                 line.put("submittedAt", submittedAt);
-                line.put("late", submittedAt.toLocalDate().isAfter(deadline));
-                if (row.get("raw_points") == null) {
+                line.put("late", submittedAt.isAfter(deadline));
+
+                if (row.get("final_grade") == null) {
                     line.put("status", "EN ATTENTE DE CORRECTION");
                     line.put("grade", null);
                 } else {
-                    BigDecimal raw = (BigDecimal) row.get("raw_points");
-                    BigDecimal max = (BigDecimal) row.get("max_points");
-                    BigDecimal grade = raw.multiply(new BigDecimal("20")).divide(max, 1, RoundingMode.HALF_UP);
+                    BigDecimal grade = (BigDecimal) row.get("final_grade");
+
                     line.put("status", "CORRIGÉ");
                     line.put("grade", grade);
                     line.put("feedback", row.get("feedback"));
+
                     total = total.add(grade);
                     graded++;
                 }

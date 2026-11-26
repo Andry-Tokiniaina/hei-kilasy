@@ -2,6 +2,7 @@ package hei.school;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -58,9 +59,9 @@ public class SubmissionController {
             return ResponseEntity.status(409).body(Map.of("error", "Cet étudiant a déjà soumis cet exercice"));
         }
 
-        LocalDate deadline = ((java.sql.Date) exercises.get(0).get("deadline")).toLocalDate();
+        LocalDateTime deadline = ((java.sql.Timestamp) exercises.get(0).get("deadline")).toLocalDateTime();
         LocalDateTime now = LocalDateTime.now();
-        boolean late = now.toLocalDate().isAfter(deadline);
+        boolean late = now.isAfter(deadline);
 
         jdbcTemplate.update(
                 "INSERT INTO submission (exercise_id, student_id, content, repo_url, submitted_at) VALUES (?, ?, ?, ?, ?)",
@@ -84,7 +85,7 @@ public class SubmissionController {
             return ResponseEntity.status(404).body(Map.of("error", "Soumission introuvable"));
         }
         Map<String, Object> row = rows.get(0);
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        LocalDateTime deadline = ((java.sql.Timestamp) row.get("deadline")).toLocalDateTime();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
 
         Map<String, Object> result = new HashMap<>();
@@ -94,7 +95,7 @@ public class SubmissionController {
         result.put("content", row.get("content"));
         result.put("repoUrl", row.get("repo_url"));
         result.put("submittedAt", submittedAt);
-        result.put("late", submittedAt.toLocalDate().isAfter(deadline));
+        result.put("late", submittedAt.isAfter(deadline));
         if (row.get("raw_points") != null) {
             double raw = ((BigDecimal) row.get("raw_points")).doubleValue();
             double max = ((BigDecimal) row.get("max_points")).doubleValue();
@@ -110,6 +111,7 @@ public class SubmissionController {
         if (body.get("points") == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "points est obligatoire"));
         }
+
         double points = ((Number) body.get("points")).doubleValue();
         String feedback = (String) body.get("feedback");
 
@@ -118,50 +120,86 @@ public class SubmissionController {
                         + "FROM submission s JOIN exercise e ON e.id = s.exercise_id JOIN student st ON st.id = s.student_id "
                         + "WHERE s.id = ?",
                 id);
+
         if (rows.isEmpty()) {
             return ResponseEntity.status(404).body(Map.of("error", "Soumission introuvable"));
         }
+
         Map<String, Object> row = rows.get(0);
         double max = ((BigDecimal) row.get("max_points")).doubleValue();
+
         if (points < 0 || points > max) {
-            return ResponseEntity.badRequest().body(Map.of("error", "Les points doivent être entre 0 et " + max));
+            return ResponseEntity.badRequest().body(
+                    Map.of("error", "Les points doivent être entre 0 et " + max));
         }
 
-        jdbcTemplate.update("UPDATE submission SET raw_points = ?, feedback = ?, graded_at = now() WHERE id = ?",
-                points, feedback, id);
-
-        // grade out of 20
+        // Grade out of 20
         double grade = Math.round(points / max * 20 * 10) / 10.0;
 
-        LocalDate deadline = ((java.sql.Date) row.get("deadline")).toLocalDate();
+        LocalDateTime deadline = ((Timestamp) row.get("deadline")).toLocalDateTime();
         LocalDateTime submittedAt = ((Timestamp) row.get("submitted_at")).toLocalDateTime();
-        boolean late = submittedAt.toLocalDate().isAfter(deadline);
+        boolean late = submittedAt.isAfter(deadline);
 
-        // notify the student by email
+        // Calculate penalty
+        double malus = 0;
+        if (late) {
+            malus = calculatePenalty(deadline, submittedAt);
+        }
+
+        // Apply penalty and prevent negative grades
+        double finalGrade = Math.max(0, Math.round(grade * (1 - malus / 100) * 10) / 10.0);
+
+        // Save grading information
+        jdbcTemplate.update(
+                "UPDATE submission SET raw_points = ?, penalty_percent = ?, final_grade = ?, feedback = ?, graded_at = now() WHERE id = ?",
+                points, malus, finalGrade, feedback, id);
+
+        // Notify the student by email
         String fullName = (String) row.get("full_name");
         String firstName = fullName.split(" ")[0];
         String title = (String) row.get("title");
+
         SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom("notes@kilasy.test");
         message.setTo((String) row.get("email"));
         message.setSubject("Kilasy : nouvelle note pour " + title);
+
         String text = "Bonjour " + firstName + ",\n\n"
-                + "Ta note pour « " + title + " » est disponible : " + grade + "/20.\n";
+                + "Ta note pour « " + title + " » est disponible : " + finalGrade + "/20.\n";
+
         if (feedback != null && !feedback.isBlank()) {
             text += "\nCommentaire de l'enseignant : " + feedback + "\n";
         }
+
         text += "\nL'équipe Kilasy";
         message.setText(text);
         mailSender.send(message);
+
         System.out.println("Email de note envoyé à " + row.get("email"));
 
         Map<String, Object> result = new HashMap<>();
         result.put("id", id);
         result.put("rawPoints", points);
         result.put("maxPoints", max);
-        result.put("grade", grade);
+        result.put("grade", finalGrade);
         result.put("late", late);
+        result.put("malus", malus);
         result.put("feedback", feedback);
+
         return ResponseEntity.ok(result);
     }
+
+
+    private double calculatePenalty(
+            LocalDateTime deadline,
+            LocalDateTime submittedAt
+    ) {
+
+        long hoursLate = Duration.between(deadline, submittedAt).toHours();
+
+        long daysLate = (hoursLate / 24) + (hoursLate % 24 == 0 ? 0 : 1);
+
+        return Math.min(50, daysLate * 10);
+    }
 }
+
