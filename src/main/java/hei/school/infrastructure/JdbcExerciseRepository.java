@@ -20,30 +20,20 @@ import hei.school.domain.SubmissionWindow;
 @Repository
 public class JdbcExerciseRepository implements ExerciseRepository {
 
-    private static final RowMapper<Exercise> MAPPER = (rs, i) -> {
-        Exercise e = new Exercise();
-        e.setId(rs.getLong("id"));
-        e.setTeacherId(rs.getLong("teacher_id"));
-        e.setTitle(rs.getString("title"));
-        e.setDescription(rs.getString("description"));
-        e.setMaxPoints(rs.getDouble("max_points"));
-        Date deadline = rs.getDate("deadline");
-        e.setDeadline(deadline == null ? null : deadline.toLocalDate());
-        int duration = rs.getInt("duration_minutes");
-        e.setDurationMinutes(rs.wasNull() ? null : duration);
-        return e;
-    };
+    private static final RowMapper<Exercise> MAPPER = (rs, i) -> new Exercise(
+        rs.getLong("id"),
+        rs.getLong("teacher_id"),
+        rs.getString("title"),
+        rs.getString("description"),
+        rs.getDouble("max_points"),
+        rs.getDate("deadline") == null ? null : rs.getDate("deadline").toLocalDate(),
+        rs.getObject("duration_minutes", Integer.class)
+    );
 
     private final JdbcTemplate jdbcTemplate;
 
     public JdbcExerciseRepository(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
-    }
-
-    /** Builds the submission window from a row of a query that selects deadline and duration_minutes. */
-    public static SubmissionWindow windowOf(Map<String, Object> row) {
-        Date deadline = (Date) row.get("deadline");
-        return new SubmissionWindow(deadline == null ? null : deadline.toLocalDate(), (Integer) row.get("duration_minutes"));
     }
 
     @Override

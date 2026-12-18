@@ -1,32 +1,33 @@
 package hei.school;
 
+import hei.school.application.GradeReportService;
+import hei.school.application.StudentService;
+import hei.school.domain.Student;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
 import java.util.List;
 import java.util.Map;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.ResponseEntity;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class StudentController {
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+    private final StudentService studentService;
+    private final GradeReportService gradeReportService;
 
-    @Autowired
-    private GradeReport gradeReport;
+    public StudentController(StudentService studentService, GradeReportService gradeReportService) {
+        this.studentService = studentService;
+        this.gradeReportService = gradeReportService;
+    }
 
     @GetMapping("/students")
-    public List<Map<String, Object>> list() {
-        return jdbcTemplate.queryForList("SELECT id, reference, full_name, email, phone, cohort FROM student ORDER BY full_name");
+    public List<Student> list() {
+        return studentService.findAll();
     }
 
     @GetMapping("/students/{id}/transcript")
     public ResponseEntity<?> transcript(@PathVariable long id) {
-        Map<String, Object> report = gradeReport.build(id);
+        Map<String, Object> report = gradeReportService.build(id);
         if (report == null) {
             return ResponseEntity.status(404).body(Map.of("error", "Étudiant introuvable"));
         }
